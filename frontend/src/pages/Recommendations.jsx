@@ -16,6 +16,39 @@ const LOADING_STEPS = [
   'Preparing courses and roadmap…',
 ];
 
+const asArray = (value) => (Array.isArray(value) ? value : []);
+
+const asText = (value) => {
+  if (value == null) return '';
+  if (typeof value === 'string' || typeof value === 'number') return String(value);
+  if (typeof value === 'object') {
+    return value.text || value.title || value.name || value.description || JSON.stringify(value);
+  }
+  return String(value);
+};
+
+const safeHttpUrl = (value) => {
+  if (typeof value !== 'string') return '';
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : '';
+  } catch {
+    return '';
+  }
+};
+
+const normalizeRecommendation = (data) => {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  return {
+    ...data,
+    careers: asArray(data.careers).filter((c) => c && typeof c === 'object'),
+    missingSkills: asArray(data.missingSkills).filter((s) => s && typeof s === 'object'),
+    recommendedCourses: asArray(data.recommendedCourses).filter((c) => c && typeof c === 'object'),
+    roadmap: asArray(data.roadmap).filter((p) => p && typeof p === 'object'),
+    personalizedGuidance: asText(data.personalizedGuidance),
+  };
+};
+
 export default function Recommendations() {
   const { user } = useAuth();
   const [rec, setRec] = useState(null);
@@ -26,7 +59,7 @@ export default function Recommendations() {
   const hasQuiz = !!quizStorage.get()?.career?.summaryText;
 
   useEffect(() => {
-    setRec(recommendStorage.get());
+    setRec(normalizeRecommendation(recommendStorage.get()));
   }, []);
 
   useEffect(() => {
@@ -46,7 +79,7 @@ export default function Recommendations() {
     }
 
     const signature = buildRecommendationSignature(notes, user);
-    const cached = recommendStorage.getForSignature(signature);
+    const cached = normalizeRecommendation(recommendStorage.getForSignature(signature));
     if (cached) {
       setRec(cached);
       return;
@@ -55,8 +88,12 @@ export default function Recommendations() {
     setLoading(true);
     try {
       const { recommendation } = await aiApi.recommend(notes, user);
-      recommendStorage.save(recommendation, signature);
-      setRec(recommendation);
+      const normalized = normalizeRecommendation(recommendation);
+      if (!normalized) {
+        throw new Error('Received an unexpected recommendation format. Please try again.');
+      }
+      recommendStorage.save(normalized, signature);
+      setRec(normalized);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -114,11 +151,11 @@ export default function Recommendations() {
             <div className="absolute -right-8 -top-8 h-28 w-28 rounded-full border border-rust/30" />
             <h2 className="font-display text-xl font-semibold mb-3">Top career paths</h2>
             <ul className="space-y-5">
-              {rec.careers?.map((c, i) => (
-                <li key={c.careerName}>
-                  <h3 className="text-lg font-semibold mb-2">{c.careerName}</h3>
-                  <MatchBar score={c.matchScore} rank={i + 1} />
-                  <p className="text-sm text-paper/75 mt-3">{c.summary}</p>
+              {rec.careers.map((c, i) => (
+                <li key={`${asText(c.careerName)}-${i}`}>
+                  <h3 className="text-lg font-semibold mb-2">{asText(c.careerName) || 'Career path'}</h3>
+                  <MatchBar score={Number(c.matchScore) || 0} rank={i + 1} />
+                  <p className="text-sm text-paper/75 mt-3">{asText(c.summary)}</p>
                 </li>
               ))}
             </ul>
@@ -127,7 +164,7 @@ export default function Recommendations() {
           {rec.personalizedGuidance && (
             <section className="bg-sage/10 border border-sage/20 rounded-lg p-5">
               <h2 className="font-display text-lg font-semibold text-sage mb-2">Guidance</h2>
-              <p className="text-sm text-slate">{rec.personalizedGuidance}</p>
+              <p className="text-sm text-slate">{asText(rec.personalizedGuidance)}</p>
             </section>
           )}
 
@@ -135,29 +172,35 @@ export default function Recommendations() {
             <section className="surface rounded-lg p-4 sm:p-6">
               <h2 className="font-display text-lg font-semibold mb-4">Skill gaps</h2>
               <ul className="space-y-3">
-                {rec.missingSkills?.map((s) => (
-                  <li key={s.skill} className="text-sm">
-                    <span className="font-medium">{s.skill}</span>
-                    <span className={`ml-2 text-xs uppercase ${priorityColor(s.priority)}`}>{s.priority}</span>
-                    <p className="text-slate mt-0.5">{s.reason}</p>
-                  </li>
-                ))}
+                {rec.missingSkills.map((s, i) => {
+                  const priority = asText(s.priority);
+                  return (
+                    <li key={`${asText(s.skill)}-${i}`} className="text-sm">
+                      <span className="font-medium">{asText(s.skill)}</span>
+                      <span className={`ml-2 text-xs uppercase ${priorityColor(priority)}`}>{priority}</span>
+                      <p className="text-slate mt-0.5">{asText(s.reason)}</p>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
             <section className="surface rounded-lg p-4 sm:p-6">
               <h2 className="font-display text-lg font-semibold mb-4">Courses</h2>
               <ul className="space-y-4">
-                {rec.recommendedCourses?.map((c, i) => (
-                  <li key={i} className="text-sm">
-                    <p className="font-medium">{c.title}</p>
-                    <p className="text-mist text-xs">{c.platform}</p>
-                    {c.url && (
-                      <a href={c.url} target="_blank" rel="noreferrer" className="text-rust text-xs hover:underline">
-                        View →
-                      </a>
-                    )}
-                  </li>
-                ))}
+                {rec.recommendedCourses.map((c, i) => {
+                  const href = safeHttpUrl(c.url);
+                  return (
+                    <li key={i} className="text-sm">
+                      <p className="font-medium">{asText(c.title)}</p>
+                      <p className="text-mist text-xs">{asText(c.platform)}</p>
+                      {href && (
+                        <a href={href} target="_blank" rel="noreferrer" className="text-rust text-xs hover:underline">
+                          View →
+                        </a>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           </div>
@@ -165,12 +208,12 @@ export default function Recommendations() {
           <section className="surface rounded-lg p-4 sm:p-6">
             <h2 className="font-display text-lg font-semibold mb-5">Learning roadmap</h2>
             <div className="pl-6 border-l-2 border-cream space-y-8">
-              {rec.roadmap?.map((phase) => (
-                <div key={phase.phase}>
-                  <h3 className="font-semibold">{phase.phase}</h3>
+              {rec.roadmap.map((phase, i) => (
+                <div key={`${asText(phase.phase)}-${i}`}>
+                  <h3 className="font-semibold">{asText(phase.phase)}</h3>
                   <ul className="mt-2 text-sm text-slate space-y-1">
-                    {phase.goals?.map((g) => (
-                      <li key={g}>→ {g}</li>
+                    {asArray(phase.goals).map((g, gi) => (
+                      <li key={`${asText(g)}-${gi}`}>→ {asText(g)}</li>
                     ))}
                   </ul>
                 </div>

@@ -1,9 +1,16 @@
 import OpenAI from 'openai';
 import { loadPrompt, fillPrompt } from './promptLoader.js';
 
+const baseURL = process.env.OPENAI_BASE_URL || 'https://openrouter.ai/api/v1';
+const isOpenRouter = baseURL.includes('openrouter.ai');
+const disableReasoningParam =
+  isOpenRouter && process.env.OPENAI_DISABLE_REASONING !== 'false'
+    ? { reasoning: { enabled: false } }
+    : {};
+
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
-  baseURL: process.env.OPENAI_BASE_URL || 'https://openrouter.ai/api/v1',
+  baseURL,
   timeout: Number(process.env.OPENAI_TIMEOUT_MS || 45000),
   maxRetries: 0,
   defaultHeaders: {
@@ -12,7 +19,7 @@ const openai = new OpenAI({
   },
 });
 
-const model = process.env.OPENAI_MODEL || 'openai/gpt-oss-120b:free';
+const model = process.env.OPENAI_MODEL || 'nvidia/nemotron-3.5-lightning:free';
 const aiRetries = Number(process.env.OPENAI_RETRIES || 2);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -66,6 +73,7 @@ const chatCompletion = async (systemPrompt, userPrompt, options = {}) => {
       ],
       temperature: options.temperature ?? 0.6,
       max_tokens: options.max_tokens ?? 2200,
+      ...disableReasoningParam,
     })
   );
   const text = response.choices[0]?.message?.content;
@@ -144,6 +152,7 @@ export const careerChat = async (question, studentContext) => {
       ],
       temperature: 0.75,
       max_tokens: 1200,
+      ...disableReasoningParam,
     })
   );
   return response.choices[0]?.message?.content || 'No response from AI.';
